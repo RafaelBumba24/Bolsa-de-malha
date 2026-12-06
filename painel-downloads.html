@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel de downloads — Bolsas na Malha Plástica</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f9;color:#172033;font:16px system-ui,-apple-system,sans-serif}
+main{max-width:850px;margin:32px auto;padding:16px}
+.top{margin-bottom:22px}h1{margin:0 0 6px;font-size:25px}
+.muted{color:#687386;font-size:14px}
+.card{background:#fff;border:1px solid #e3e7ef;border-radius:16px;padding:20px;margin:14px 0;box-shadow:0 4px 18px #16213b0a}
+input,button{width:100%;padding:13px;border-radius:10px;font:inherit}
+input{border:1px solid #ccd3df;margin:14px 0}
+button{border:0;background:#173566;color:white;font-weight:650;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.num{font-size:32px;font-weight:750;margin-top:8px}
+#dashboard{display:none}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:11px 5px;border-bottom:1px solid #edf0f4}
+@media(max-width:600px){main{margin:10px auto}.grid{grid-template-columns:1fr}.num{font-size:27px}}
+</style>
+</head>
+<body>
+<main>
+<header class="top"><h1>Painel de downloads</h1><div class="muted">Bolsas na Malha Plástica · Estatísticas privadas</div></header>
+<section class="card" id="login">
+<h2>Entrar</h2><div class="muted">Só o administrador tem acesso.</div>
+<input id="password" type="password" inputmode="numeric" placeholder="Palavra-passe">
+<button id="loginBtn">Aceder ao painel</button><p class="muted" id="error"></p>
+</section>
+<section id="dashboard">
+<div class="grid">
+<div class="card"><div class="muted">Total de pedidos</div><div class="num" id="total">—</div></div>
+<div class="card"><div class="muted">Hoje</div><div class="num" id="today">—</div></div>
+<div class="card"><div class="muted">Últimos 7 dias</div><div class="num" id="week">—</div></div>
+</div>
+<div class="card"><h2>Histórico recente</h2><div class="muted" id="updated">A atualizar…</div>
+<div style="overflow:auto"><table><thead><tr><th>Data e hora</th><th>Origem</th></tr></thead><tbody id="rows"></tbody></table></div>
+</div>
+<button id="logout">Terminar sessão</button>
+</section>
+</main>
+<script>
+const base="https://aabruyqpczhwsuzzymsv.supabase.co/functions/v1/download-pdf";
+const apiKey="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFhYnJ1eXFwY3pod3N1enp5bXN2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY1OTA3ODgsImV4cCI6MjExMjE2Njc4OH0.HTgDbaTZ16qDNNCXBd1d1EzY8ISdbWw4EkLUW-N1Fnc";
+let token=sessionStorage.getItem("pdf_admin_token"),timer;
+async function refresh(){
+ if(!token)return;
+ try{
+  const r=await fetch(base+"?action=stats",{headers:{apikey:apiKey,Authorization:"Bearer "+token}});
+  if(r.status===401){logout();return}
+  if(!r.ok)throw Error("Não foi possível carregar as estatísticas.");
+  const d=await r.json();
+  document.getElementById("total").textContent=d.total;
+  document.getElementById("today").textContent=d.today;
+  document.getElementById("week").textContent=d.week;
+  document.getElementById("updated").textContent="Atualizado às "+new Date().toLocaleTimeString("pt-PT");
+  document.getElementById("rows").innerHTML=d.recent.map(x=>`<tr><td>${new Date(x.requested_at).toLocaleString("pt-PT")}</td><td>${x.referrer?"Link externo":"Acesso direto"}</td></tr>`).join("")||'<tr><td colspan="2">Ainda não há pedidos registados.</td></tr>';
+ }catch(e){document.getElementById("updated").textContent=e.message}
+}
+function show(){
+ document.getElementById("login").style.display="none";
+ document.getElementById("dashboard").style.display="block";
+ refresh();timer=setInterval(refresh,10000);
+}
+function logout(){
+ token=null;sessionStorage.removeItem("pdf_admin_token");clearInterval(timer);
+ document.getElementById("dashboard").style.display="none";
+ document.getElementById("login").style.display="block";
+}
+document.getElementById("loginBtn").onclick=async()=>{
+ const error=document.getElementById("error"),password=document.getElementById("password");
+ error.textContent="A verificar…";
+ try{
+  const r=await fetch(base+"?action=login",{method:"POST",headers:{apikey:apiKey,"Content-Type":"application/json"},body:JSON.stringify({password:password.value})});
+  const d=await r.json();if(!r.ok)throw Error("Palavra-passe incorreta ou erro de ligação.");
+  token=d.token;sessionStorage.setItem("pdf_admin_token",token);password.value="";error.textContent="";show();
+ }catch(e){error.textContent=e.message}
+};
+document.getElementById("password").addEventListener("keydown",e=>{if(e.key==="Enter")document.getElementById("loginBtn").click()});
+document.getElementById("logout").onclick=logout;
+if(token)show();
+</script>
+</body>
+</html>
