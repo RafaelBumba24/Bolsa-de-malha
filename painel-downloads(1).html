@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Painel de estatísticas — Bolsas de Malha</title>
+<style>
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb}
+*{box-sizing:border-box}body{margin:0;padding:22px}.wrap{max-width:900px;margin:24px auto}
+header{margin-bottom:20px}h1{font-size:25px;margin:0 0 5px}.muted{color:#687386;font-size:14px}
+.card{background:#fff;border:1px solid #e3e8f0;border-radius:16px;padding:20px;margin:14px 0;box-shadow:0 5px 20px #17203308}
+input,button{width:100%;padding:13px;border-radius:10px;font:inherit}
+input{border:1px solid #cbd4e1;margin:13px 0}button{border:0;background:#17366c;color:#fff;font-weight:650;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.metric{font-size:13px;color:#687386}.number{font-size:34px;font-weight:750;margin-top:7px;line-height:1.2}
+#dashboard{display:none}.error{color:#b42318;white-space:pre-wrap}.success{color:#087443}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #edf0f4;white-space:nowrap}
+.table-wrap{overflow-x:auto}.actions{display:flex;gap:10px;margin-top:14px}.actions button{width:auto;flex:1}
+@media(min-width:650px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:480px){body{padding:13px}.wrap{margin:10px auto}.number{font-size:29px}.card{padding:16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>Estatísticas de downloads</h1>
+<div class="muted">Bolsas de Malha Plástica · Painel privado</div>
+</header>
+
+<section class="card" id="loginCard">
+<h2>Entrar no painel</h2>
+<div class="muted">Acesso reservado ao administrador.</div>
+<form id="loginForm">
+<input id="password" type="password" placeholder="Palavra-passe" autocomplete="current-password" required>
+<button id="loginButton" type="submit">Aceder ao painel</button>
+</form>
+<p id="loginError" class="error"></p>
+</section>
+
+<main id="dashboard">
+<div class="grid">
+<section class="card"><div class="metric">Cliques / visitas ao link</div><div class="number" id="visits">—</div></section>
+<section class="card"><div class="metric">Downloads pedidos</div><div class="number" id="downloads">—</div></section>
+<section class="card"><div class="metric">Visitantes únicos</div><div class="number" id="unique">—</div></section>
+<section class="card"><div class="metric">Visitas repetidas</div><div class="number" id="repeat">—</div></section>
+<section class="card"><div class="metric">Visitas hoje</div><div class="number" id="today">—</div></section>
+<section class="card"><div class="metric">Visitas nos últimos 7 dias</div><div class="number" id="week">—</div></section>
+</div>
+
+<section class="card">
+<h2>Atividade recente</h2>
+<div class="muted" id="updated">A carregar…</div>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Data e hora</th><th>Evento</th><th>Visitante</th></tr></thead>
+<tbody id="recentRows"><tr><td colspan="3">A carregar registos…</td></tr></tbody>
+</table>
+</div>
+<div class="actions">
+<button id="refreshButton" type="button">Atualizar</button>
+<button id="logoutButton" type="button">Terminar sessão</button>
+</div>
+<p id="statsError" class="error"></p>
+</section>
+</main>
+</div>
+
+<script>
+const FUNCTION_URL = "https://aabruyqpczhwsuzzymsv.supabase.co/functions/v1/download-pdf";
+const TOKEN_KEY = "pdf_admin_token";
+let token = sessionStorage.getItem(TOKEN_KEY);
+let refreshTimer = null;
+
+const el = id => document.getElementById(id);
+const number = value => Number(value ?? 0).toLocaleString("pt-PT");
+
+async function login(password) {
+  const response = await fetch(FUNCTION_URL + "?action=login", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({password})
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.token) throw new Error(data.error || "Não foi possível iniciar sessão.");
+  token = data.token;
+  sessionStorage.setItem(TOKEN_KEY, token);
+}
+
+async function loadStats() {
+  if (!token) return;
+  el("statsError").textContent = "";
+  try {
+    const response = await fetch(FUNCTION_URL + "?action=stats", {
+      method: "GET",
+      headers: {"Authorization": "Bearer " + token, "Cache-Control": "no-cache"}
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      logout();
+      el("loginError").textContent = "A sessão expirou. Entre novamente.";
+      return;
+    }
+    if (!response.ok) throw new Error(data.error || "Erro ao consultar as estatísticas (" + response.status + ").");
+
+    el("visits").textContent = number(data.visits);
+    el("downloads").textContent = number(data.downloads);
+    el("unique").textContent = number(data.unique_visitors);
+    el("repeat").textContent = number(data.repeat_visits);
+    el("today").textContent = number(data.today_visits);
+    el("week").textContent = number(data.week_visits);
+
+    const rows = Array.isArray(data.recent) ? data.recent : [];
+    el("recentRows").innerHTML = "";
+    if (!rows.length) {
+      el("recentRows").innerHTML = '<tr><td colspan="3">Ainda não existem registos.</td></tr>';
+    } else {
+      for (const item of rows) {
+        const tr = document.createElement("tr");
+        const date = document.createElement("td");
+        const event = document.createElement("td");
+        const visitor = document.createElement("td");
+        const parsed = item.requested_at ? new Date(item.requested_at) : null;
+        date.textContent = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toLocaleString("pt-PT") : "—";
+        event.textContent = item.event_type === "visit" ? "Visita ao link" : "Download";
+        visitor.textContent = item.visitor_code || "Não identificado";
+        tr.append(date, event, visitor);
+        el("recentRows").appendChild(tr);
+      }
+    }
+    el("updated").textContent = "Atualizado às " + new Date().toLocaleTimeString("pt-PT");
+  } catch (error) {
+    el("statsError").textContent = error.message || "Não foi possível carregar as estatísticas.";
+  }
+}
+
+function showDashboard() {
+  el("loginCard").style.display = "none";
+  el("dashboard").style.display = "block";
+  loadStats();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(loadStats, 15000);
+}
+
+function logout() {
+  token = null;
+  sessionStorage.removeItem(TOKEN_KEY);
+  clearInterval(refreshTimer);
+  el("dashboard").style.display = "none";
+  el("loginCard").style.display = "block";
+}
+
+el("loginForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  el("loginError").textContent = "";
+  el("loginButton").disabled = true;
+  try {
+    await login(el("password").value);
+    el("password").value = "";
+    showDashboard();
+  } catch (error) {
+    el("loginError").textContent = error.message || "Falha no início de sessão.";
+  } finally {
+    el("loginButton").disabled = false;
+  }
+});
+el("refreshButton").addEventListener("click", loadStats);
+el("logoutButton").addEventListener("click", logout);
+
+if (token) showDashboard();
+</script>
+</body>
+</html>
